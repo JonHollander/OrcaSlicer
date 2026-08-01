@@ -34,6 +34,11 @@ public:
     void set_max_xy_smoothing(float max) {
         m_max_xy_smoothing = max;
     }
+    // Orca: XY smoothing interpolates against the previous layer's point list, which only makes sense
+    // when a layer is a single loop. Advanced spiral layers cover an area, so it has to be turned off.
+    void set_smooth_spiral(bool en) {
+        m_smooth_spiral = en;
+    }
 private:
     const PrintConfig  &m_config;
     GCodeReader 		m_reader;

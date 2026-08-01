@@ -1,10 +1,14 @@
 #include "Layer.hpp"
 #include "ClipperUtils.hpp"
+#include "ContinuousTour.hpp"
 #include "Print.hpp"
 #include "Fill/Fill.hpp"
 #include "ShortestPath.hpp"
 #include "SVG.hpp"
 #include "BoundingBox.hpp"
+#include "I18N.hpp"
+#include "VariableWidth.hpp"
+#include "format.hpp"
 
 #include <boost/log/trivial.hpp>
 
@@ -180,12 +184,114 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
 }
 
+// Orca: advanced spiral mode. The whole cross section is turned into one continuous closed tour that
+// replaces both the perimeters and the infill, so that the layer can be printed without a single travel
+// or retraction. Emitted as one ExtrusionMultiPath inside a single sortable island collection: that is
+// the only shape GCode::extrude_perimeters() passes through unchanged - it neither reorders, reverses,
+// nor reseams what it finds there, unlike the infill path.
+void Layer::make_advanced_spiral_tour()
+{
+    this->advanced_spiral_error.clear();
+
+    // The tour supersedes everything the normal pipeline would have produced for this layer.
+    for (LayerRegion *layerm : m_regions) {
+        layerm->perimeters.clear();
+        layerm->fills.clear();
+        layerm->thin_fills.clear();
+        layerm->fill_surfaces.clear();
+        layerm->fill_expolygons.clear();
+        layerm->fill_no_overlap_expolygons.clear();
+    }
+
+    if (this->lslices.empty())
+        return;
+    if (this->lslices.size() > 1) {
+        this->advanced_spiral_error = Slic3r::format(_u8L("layer %1% (Z %2%) contains %3% separate islands"), this->id(),
+                                                     this->print_z, this->lslices.size());
+        return;
+    }
+
+    LayerRegion *layerm = nullptr;
+    for (LayerRegion *lr : m_regions)
+        if (!lr->slices.empty()) {
+            layerm = lr;
+            break;
+        }
+    if (layerm == nullptr)
+        return;
+
+    const PrintConfig &print_config = m_object->print()->config();
+    const Flow         flow         = layerm->flow(frPerimeter);
+    const coord_t      spacing      = flow.scaled_spacing();
+    if (spacing <= 0 || print_config.nozzle_diameter.values.empty())
+        return;
+    const double min_nozzle_diameter = *std::min_element(print_config.nozzle_diameter.values.begin(),
+                                                         print_config.nozzle_diameter.values.end());
+
+    // Seed every layer from its rear-most point so that consecutive layers start close together and the
+    // travel the spiral filter drops between them stays negligible.
+    const BoundingBox bbox = get_extents(this->lslices.front());
+    const Point       hint(bbox.center().x(), bbox.max.y());
+
+    ContinuousTour::Tour tour;
+    const auto params = ContinuousTour::Params::from_spacing(spacing, this->height, min_nozzle_diameter);
+    switch (ContinuousTour::generate(this->lslices.front(), params, tour, &hint)) {
+    case ContinuousTour::Result::Ok: break;
+    case ContinuousTour::Result::Empty: return; // nothing printable on this layer
+    case ContinuousTour::Result::Disconnected:
+        this->advanced_spiral_error = Slic3r::format(_u8L("layer %1% (Z %2%) cannot be covered by a single continuous path"),
+                                                     this->id(), this->print_z);
+        return;
+    }
+
+    // Split the tour into runs of equal role. The outermost passes get the external perimeter role so they
+    // print at outer wall speed. Bead widths vary along the tour - that is how Arachne fills a wall whose
+    // thickness does not divide evenly by the nozzle width - so each run becomes a variable width multi path.
+    ExtrusionMultiPath multipath;
+    const Points      &pts = tour.path.points;
+    for (size_t i = 0; i + 1 < pts.size();) {
+        const bool   external = tour.external[i] && tour.external[i + 1];
+        const size_t begin    = i;
+        do {
+            ++i;
+        } while (i + 1 < pts.size() && bool(tour.external[i] && tour.external[i + 1]) == external);
+
+        ThickPolyline run;
+        run.points.assign(pts.begin() + begin, pts.begin() + i + 1);
+        run.width.reserve(2 * (run.points.size() - 1));
+        for (size_t k = begin; k < i; ++k) {
+            run.width.emplace_back(coordf_t(tour.widths[k]));
+            run.width.emplace_back(coordf_t(tour.widths[k + 1]));
+        }
+        append(multipath.paths,
+               thick_polyline_to_multi_path(run, external ? erExternalPerimeter : erPerimeter, flow, scaled<float>(0.05),
+                                            float(SCALED_EPSILON))
+                   .paths);
+    }
+    if (multipath.paths.empty())
+        return;
+    // The tour is the layer; nothing downstream may reverse it.
+    multipath.set_reverse();
+
+    // GCode.cpp expects one collection per island under perimeters, and only flattens it into the
+    // emission order when it is sortable - a no_sort collection would be handed to extrude_entity(),
+    // which rejects collections outright.
+    ExtrusionEntityCollection island;
+    island.append(std::move(multipath));
+    layerm->perimeters.append(std::move(island));
+}
+
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
 // The perimeter paths and the thin fills (ExtrusionEntityCollection) are assigned to the first compatible layer region.
 // The resulting fill surface is split back among the originating regions.
 void Layer::make_perimeters()
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
+
+    if (m_object->print()->config().spiral_mode_advanced) {
+        this->make_advanced_spiral_tour();
+        return;
+    }
 
     // keep track of regions whose perimeters we have already generated
     std::vector<unsigned char> done(m_regions.size(), false);

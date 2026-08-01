@@ -101,6 +101,8 @@ set(lisbslic3r_sources
     CommonDefs.hpp
     Config.cpp
     Config.hpp
+    ContinuousTour.cpp
+    ContinuousTour.hpp
     ContourZ.cpp
     CustomGCode.cpp
     CustomGCode.hpp

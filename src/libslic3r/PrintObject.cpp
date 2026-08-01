@@ -556,6 +556,17 @@ void PrintObject::make_perimeters()
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
 
+    // Orca: advanced spiral mode reports per layer from inside the parallel pass above. Raise the first
+    // failure in layer order so the message does not depend on which thread got there first.
+    if (m_print->config().spiral_mode_advanced)
+        for (const Layer *layer : m_layers)
+            if (!layer->advanced_spiral_error.empty())
+                throw Slic3r::SlicingError(Slic3r::format(_u8L("Advanced spiral mode: %1%. Only a single island per "
+                                                               "layer that can be covered by one continuous path is "
+                                                               "supported."),
+                                                          layer->advanced_spiral_error),
+                                           this->id().id);
+
     this->set_done(posPerimeters);
 }
 
@@ -564,6 +575,21 @@ void PrintObject::prepare_infill()
     if (! this->set_started(posPrepareInfill))
         return;
     m_print->set_status(25, L("Generating infill regions"));
+
+    // Orca: advanced spiral already emitted the whole cross section as one tour in make_perimeters().
+    // There is nothing left to fill, and running the normal preparation would rebuild the fill surfaces
+    // from the slices and lay an ordinary infill on top of the tour.
+    if (m_print->config().spiral_mode_advanced) {
+        for (Layer *layer : m_layers)
+            for (LayerRegion *layerm : layer->regions()) {
+                layerm->fill_surfaces.clear();
+                layerm->fill_expolygons.clear();
+                layerm->fill_no_overlap_expolygons.clear();
+            }
+        this->set_done(posPrepareInfill);
+        return;
+    }
+
     if (m_typed_slices) {
         // To improve robustness of detect_surfaces_type() when reslicing (working with typed slices), see GH issue #7442.
         // The preceding step (perimeter generator) only modifies extra_perimeters and the extra perimeters are only used by discover_vertical_shells()
@@ -706,6 +732,12 @@ void PrintObject::infill()
     if (this->set_started(posInfill)) {
         m_print->set_status(35, L("Generating infill toolpath"));
 
+        // Orca: the advanced spiral tour is the whole layer, walls and interior alike. Nothing to fill.
+        if (m_print->config().spiral_mode_advanced) {
+            this->set_done(posInfill);
+            return;
+        }
+
         // Orca: precompute the object's 3D connected bodies for separated infills / per-model
         // centering. Two islands belong to the same body when their slices overlap on adjacent
         // layers; islands that only overlap in top-down projection but never touch (e.g. interleaved
@@ -796,6 +828,12 @@ void PrintObject::infill()
 void PrintObject::ironing()
 {
     if (this->set_started(posIroning)) {
+        // Orca: ironing would add a second pass over the top surface, breaking the one path per layer
+        // that advanced spiral is built on.
+        if (m_print->config().spiral_mode_advanced) {
+            this->set_done(posIroning);
+            return;
+        }
         BOOST_LOG_TRIVIAL(debug) << "Ironing in parallel - start";
         tbb::parallel_for(
             // Ironing starting with layer 0 to support ironing all surfaces.

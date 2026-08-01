@@ -193,6 +193,12 @@ public:
     // Whether two regions can be printed in a continues perimeter
     static bool             is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b);
     void                    make_perimeters();
+    // Orca: advanced spiral mode. Replaces perimeters and infill with a single continuous tour over the
+    // whole cross section.
+    void                    make_advanced_spiral_tour();
+    // Non-empty if the layer could not be reduced to one tour. The message is raised by
+    // PrintObject::make_perimeters() once the parallel pass is over, so it stays deterministic.
+    std::string             advanced_spiral_error;
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr, nullptr); }
     void                    make_fills(FillAdaptive::Octree* adaptive_fill_octree, FillAdaptive::Octree* support_fill_octree, FillLightning::Generator* lightning_generator = nullptr);

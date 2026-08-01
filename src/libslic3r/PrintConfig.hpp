@@ -272,6 +272,14 @@ enum SeamPosition {
     spNearest, spAligned, spAlignedBack, spRear, spRandom
 };
 
+// Orca: how Z behaves along a layer in advanced spiral mode.
+enum SpiralAdvancedZMode {
+    // One continuous helix: Z ramps with distance travelled, so the layer has no seam at all.
+    samContinuous,
+    // Planar layers joined by a non-retracting step up, so horizontal surfaces stay flat.
+    samPlanar,
+};
+
 // Orca
 enum class SeamScarfType {
     None,
@@ -653,6 +661,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportMaterialInterfacePattern)
 // BBS
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SupportType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamPosition)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SpiralAdvancedZMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
@@ -1796,6 +1805,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionFloat,              min_skirt_length))
     ((ConfigOptionFloats,             slow_down_layer_time))
     ((ConfigOptionBool,               spiral_mode))
+    ((ConfigOptionBool,               spiral_mode_advanced))
+    ((ConfigOptionEnum<SpiralAdvancedZMode>, spiral_advanced_z_mode))
     ((ConfigOptionBool,               spiral_mode_smooth))
     ((ConfigOptionFloatOrPercent,     spiral_mode_max_xy_smoothing))
     ((ConfigOptionFloat,              spiral_finishing_flow_ratio))

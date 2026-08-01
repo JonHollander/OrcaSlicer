@@ -391,6 +391,13 @@ static t_config_enum_values s_keys_map_SeamPosition {
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SeamPosition)
 
 // Orca
+static t_config_enum_values s_keys_map_SpiralAdvancedZMode {
+    { "continuous",     samContinuous },
+    { "planar",         samPlanar }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SpiralAdvancedZMode)
+
+// Orca
 static t_config_enum_values s_keys_map_SeamScarfType{
     { "none",           int(SeamScarfType::None) },
     { "external",       int(SeamScarfType::External) },
@@ -6366,6 +6373,29 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("spiral_mode_advanced", coBool);
+    def->label = L("Advanced spiral");
+    def->tooltip = L("This replaces every layer with a single continuous path that covers the whole layer cross section, "
+                     "instead of just its outer contour. Walls keep their modelled thickness, internal ribs and dividers "
+                     "are printed, and solid regions are possible, all without a single retraction. "
+                     "Only one island per layer is supported. This is a separate mode from Spiral vase; the two cannot be combined.");
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("spiral_advanced_z_mode", coEnum);
+    def->label = L("Advanced spiral Z mode");
+    def->tooltip = L("Continuous ramps Z along the whole path, so the layer is one true helix with no seam anywhere. "
+                     "Because the path covers an area, two neighbouring extrusions are laid at slightly different heights. "
+                     "Planar keeps every layer flat and steps up at the layer change without retracting, "
+                     "which preserves genuinely flat horizontal surfaces at the cost of a small ridge once per layer.");
+    def->enum_keys_map = &ConfigOptionEnum<SpiralAdvancedZMode>::get_enum_values();
+    def->enum_values.push_back("continuous");
+    def->enum_values.push_back("planar");
+    def->enum_labels.push_back(L("Continuous"));
+    def->enum_labels.push_back(L("Planar"));
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionEnum<SpiralAdvancedZMode>(samContinuous));
+
     def = this->add("spiral_mode_smooth", coBool);
     def->label = L("Smooth Spiral");
     def->tooltip = L("Smooth Spiral smooths out X and Y moves as well, "
@@ -9444,6 +9474,15 @@ void DynamicPrintConfig::normalize_fdm(int used_filaments)
         }
     }
 
+    // Orca: advanced spiral generates its own toolpath for the whole cross section, so it only needs
+    // the layer change retraction gone. Wall and infill settings are left alone - they are unused.
+    if (this->has("spiral_mode_advanced") && this->opt<ConfigOptionBool>("spiral_mode_advanced", true)->value) {
+        auto* opt = this->opt<ConfigOptionBools>("retract_when_changing_layer", true);
+        opt->values.assign(opt->values.size(), false);
+        auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
+        opt_n->values.assign(opt_n->values.size(), false);
+    }
+
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
@@ -9539,6 +9578,15 @@ void DynamicPrintConfig::normalize_fdm_1()
             this->opt<ConfigOptionInt>("top_shell_layers", true)->value = 0;
             this->opt<ConfigOptionPercent>("sparse_infill_density", true)->value = 0;
         }
+    }
+
+    // Orca: advanced spiral generates its own toolpath for the whole cross section, so it only needs
+    // the layer change retraction gone. Wall and infill settings are left alone - they are unused.
+    if (this->has("spiral_mode_advanced") && this->opt<ConfigOptionBool>("spiral_mode_advanced", true)->value) {
+        auto* opt = this->opt<ConfigOptionBools>("retract_when_changing_layer", true);
+        opt->values.assign(opt->values.size(), false);
+        auto* opt_n = this->opt<ConfigOptionBoolsNullable>("filament_retract_when_changing_layer", true);
+        opt_n->values.assign(opt_n->values.size(), false);
     }
 
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)

@@ -295,7 +295,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             // Spiral Vase forces different kind of slicing than the normal model:
             // In Spiral Vase mode, holes are closed and only the largest area contour is kept at each layer.
             // Therefore toggling the Spiral Vase on / off requires complete reslicing.
-            || opt_key == "spiral_mode") {
+            || opt_key == "spiral_mode"
+            // Advanced spiral replaces perimeters and infill with a single generated tour,
+            // so toggling it or changing how Z is laid down requires a complete reslice.
+            || opt_key == "spiral_mode_advanced"
+            || opt_key == "spiral_advanced_z_mode") {
             osteps.emplace_back(posSlice);
         } else if (
                opt_key == "print_sequence"
@@ -1372,6 +1376,46 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("Spiral (vase) mode does not work when an object contains more than one material."), nullptr, "spiral_mode"};
             }
         }
+    }
+
+    if (m_config.spiral_mode_advanced) {
+        if (m_config.spiral_mode)
+            return {L("Advanced spiral and Spiral vase are separate modes and cannot be enabled at the same time."), nullptr,
+                    "spiral_mode_advanced"};
+
+        size_t total_copies_count = 0;
+        for (const PrintObject* object : m_objects)
+            total_copies_count += object->instances().size();
+        if (total_copies_count > 1 && m_config.print_sequence != PrintSequence::ByObject)
+            return {L("Please select \"By object\" print sequence to print multiple objects in advanced spiral mode."), nullptr,
+                    "spiral_mode_advanced"};
+
+        for (const PrintObject* object : m_objects) {
+            if (object->has_support_material())
+                return {L("Advanced spiral mode does not work with supports."), object->model_object(), "spiral_mode_advanced"};
+
+            const auto all_regions = object->all_regions();
+            if (all_regions.size() > 1 &&
+                std::any_of(all_regions.begin() + 1, all_regions.end(), [this, ra = all_regions.front()](const auto rb) {
+                    return !Layer::is_perimeter_compatible(*this, ra, rb);
+                }))
+                return {L("Advanced spiral mode does not work when an object contains more than one material."),
+                        object->model_object(), "spiral_mode_advanced"};
+
+            // The whole layer is emitted as one path. Splitting it by wall role to feed two filaments
+            // would break it in half, so the outer and inner walls have to share an extruder.
+            for (const PrintRegion &region : all_regions)
+                if (region.config().outer_wall_filament_id.value != region.config().inner_wall_filament_id.value)
+                    return {L("Advanced spiral mode requires the outer and inner walls to use the same filament."),
+                            object->model_object(), "spiral_mode_advanced"};
+        }
+
+        if (m_config.spiral_advanced_z_mode == samContinuous &&
+            std::any_of(m_objects.begin(), m_objects.end(),
+                        [](const PrintObject *o) { return !o->model_object()->layer_height_profile.empty(); }))
+            warn(L("Continuous advanced spiral ramps Z across the whole layer, which interacts poorly with "
+                   "variable layer height. Consider the planar Z mode instead."),
+                 "spiral_advanced_z_mode");
     }
 
     // Cache of layer height profiles for checking:
@@ -3873,7 +3917,7 @@ bool Print::has_wipe_tower() const
         if (enable_timelapse_print())
             return true;
 
-        return !m_config.spiral_mode.value && m_config.filament_diameter.values.size() > 1;
+        return !m_config.spiral_mode.value && !m_config.spiral_mode_advanced.value && m_config.filament_diameter.values.size() > 1;
     }
     return false;
 }

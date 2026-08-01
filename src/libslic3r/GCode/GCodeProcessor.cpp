@@ -3042,10 +3042,17 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         std::transform(m_filament_maps.begin(), m_filament_maps.end(), m_filament_maps.begin(), [](int value) {return value - 1; });
     }
 
+    // Orca: continuous advanced spiral also ramps Z inside a layer, so layers can only be told apart by
+    // the tag. Planar advanced spiral keeps flat layers and is detected the ordinary way.
+    const ConfigOptionBool* spiral_advanced = config.option<ConfigOptionBool>("spiral_mode_advanced");
+    const ConfigOptionEnum<SpiralAdvancedZMode>* spiral_advanced_z = config.option<ConfigOptionEnum<SpiralAdvancedZMode>>("spiral_advanced_z_mode");
+    const bool spiral_advanced_continuous = spiral_advanced != nullptr && spiral_advanced->value &&
+        (spiral_advanced_z == nullptr || spiral_advanced_z->value == samContinuous);
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
-    if (spiral_vase != nullptr) {
-        m_detect_layer_based_on_tag = spiral_vase->value;
-        m_result.spiral_vase_mode = spiral_vase->value;
+    if (spiral_vase != nullptr || spiral_advanced_continuous) {
+        const bool spiralling = (spiral_vase != nullptr && spiral_vase->value) || spiral_advanced_continuous;
+        m_detect_layer_based_on_tag = spiralling;
+        m_result.spiral_vase_mode = spiralling;
     }
 
     const ConfigOptionBool* has_scarf_joint_seam = config.option<ConfigOptionBool>("has_scarf_joint_seam");
@@ -3436,10 +3443,17 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (printable_height != nullptr)
         m_result.printable_height = printable_height->value;
 
+    // Orca: continuous advanced spiral also ramps Z inside a layer, so layers can only be told apart by
+    // the tag. Planar advanced spiral keeps flat layers and is detected the ordinary way.
+    const ConfigOptionBool* spiral_advanced = config.option<ConfigOptionBool>("spiral_mode_advanced");
+    const ConfigOptionEnum<SpiralAdvancedZMode>* spiral_advanced_z = config.option<ConfigOptionEnum<SpiralAdvancedZMode>>("spiral_advanced_z_mode");
+    const bool spiral_advanced_continuous = spiral_advanced != nullptr && spiral_advanced->value &&
+        (spiral_advanced_z == nullptr || spiral_advanced_z->value == samContinuous);
     const ConfigOptionBool* spiral_vase = config.option<ConfigOptionBool>("spiral_mode");
-    if (spiral_vase != nullptr) {
-        m_detect_layer_based_on_tag = spiral_vase->value;
-        m_result.spiral_vase_mode = spiral_vase->value;
+    if (spiral_vase != nullptr || spiral_advanced_continuous) {
+        const bool spiralling = (spiral_vase != nullptr && spiral_vase->value) || spiral_advanced_continuous;
+        m_detect_layer_based_on_tag = spiralling;
+        m_result.spiral_vase_mode = spiralling;
     }
 
     const ConfigOptionBool* has_scarf_joint_seam = config.option<ConfigOptionBool>("has_scarf_joint_seam");

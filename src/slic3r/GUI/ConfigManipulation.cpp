@@ -406,6 +406,31 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
 
+    if (!is_plate_config &&
+        config->opt_bool("spiral_mode_advanced") &&
+        ! (! config->opt_bool("spiral_mode") &&
+           ! config->opt_bool("enable_support") &&
+           config->opt_int("enforce_support_layers") == 0 &&
+           config->opt_int("outer_wall_filament_id") == config->opt_int("inner_wall_filament_id") &&
+           config->opt_enum<TimelapseType>("timelapse_type") == TimelapseType::tlTraditional))
+    {
+        DynamicPrintConfig new_conf = *config;
+        auto answer = show_advanced_spiral_settings_dialog(is_object_config);
+        if (answer == wxID_YES) {
+            new_conf.set_key_value("spiral_mode", new ConfigOptionBool(false));
+            new_conf.set_key_value("enable_support", new ConfigOptionBool(false));
+            new_conf.set_key_value("enforce_support_layers", new ConfigOptionInt(0));
+            new_conf.set_key_value("inner_wall_filament_id", new ConfigOptionInt(config->opt_int("outer_wall_filament_id")));
+            new_conf.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+            timelapse_type = TimelapseType::tlTraditional;
+        }
+        else {
+            new_conf.set_key_value("spiral_mode_advanced", new ConfigOptionBool(false));
+        }
+        apply(config, &new_conf);
+        is_msg_dlg_already_exist = false;
+    }
+
     if (config->opt_bool("alternate_extra_wall") &&
         (config->opt_enum<EnsureVerticalShellThickness>("ensure_vertical_shell_thickness") == evstAll)) {
         wxString msg_text = _(L("Alternate extra wall does't work well when ensure vertical shell thickness is set to All."));
@@ -699,10 +724,19 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("symmetric_infill_y_axis", is_zig_zag || is_cross_zag || is_locked_zig);
 
     bool has_spiral_vase         = config->opt_bool("spiral_mode");
+    bool has_advanced_spiral     = config->opt_bool("spiral_mode_advanced");
     toggle_line("spiral_mode_smooth", has_spiral_vase);
     toggle_line("spiral_mode_max_xy_smoothing", has_spiral_vase && config->opt_bool("spiral_mode_smooth"));
-    toggle_line("spiral_starting_flow_ratio", has_spiral_vase);
-    toggle_line("spiral_finishing_flow_ratio", has_spiral_vase);
+    // The flow ramps are applied by the SpiralVase filter, which only runs for continuous Z.
+    bool has_continuous_z = has_advanced_spiral &&
+                            config->opt_enum<SpiralAdvancedZMode>("spiral_advanced_z_mode") == samContinuous;
+    toggle_line("spiral_starting_flow_ratio", has_spiral_vase || has_continuous_z);
+    toggle_line("spiral_finishing_flow_ratio", has_spiral_vase || has_continuous_z);
+    // Orca: the two spiral modes are alternatives, so enabling one greys out the other. Whichever is
+    // already on stays editable, otherwise turning both on would leave no way to turn either off.
+    toggle_field("spiral_mode", !has_advanced_spiral || has_spiral_vase);
+    toggle_field("spiral_mode_advanced", !has_spiral_vase || has_advanced_spiral);
+    toggle_line("spiral_advanced_z_mode", has_advanced_spiral);
     bool has_top_shell_layers = config->opt_int("top_shell_layers") > 0 || (has_spiral_vase && config->opt_int("bottom_shell_layers") > 1);
     bool has_top_shell    = has_top_shell_layers && config->option<ConfigOptionPercent>("top_surface_density")->value > 0;
     bool has_bottom_shell = config->opt_int("bottom_shell_layers") > 0;
@@ -1166,6 +1200,26 @@ int ConfigManipulation::show_spiral_mode_settings_dialog(bool is_object_config)
     }
     if (!is_object_config)
         msg_text += "\n\n" + _(L("Change these settings automatically\?\nYes - Change these settings and enable spiral/vase mode automatically\nNo  - Cancel enabling spiral mode"));
+
+    MessageDialog dialog(wxGetApp().plater(), msg_text, "",
+        wxICON_WARNING | (!is_object_config ? wxYES | wxNO : wxOK));
+    is_msg_dlg_already_exist = true;
+    auto answer = dialog.ShowModal();
+    is_msg_dlg_already_exist = false;
+    if (is_object_config)
+        answer = wxID_YES;
+    return answer;
+}
+
+int ConfigManipulation::show_advanced_spiral_settings_dialog(bool is_object_config)
+{
+    // Advanced spiral generates its own toolpath for the whole cross section, so unlike spiral vase it has
+    // no quarrel with wall count, shell layers or infill density - only with the features that would break
+    // the layer into more than one path.
+    wxString msg_text = _(L("Advanced spiral only works when support is disabled, timelapse type is traditional, "
+                            "the outer and inner walls use the same filament, and Spiral vase is off."));
+    if (!is_object_config)
+        msg_text += "\n\n" + _(L("Change these settings automatically\?\nYes - Change these settings and enable advanced spiral mode automatically\nNo  - Cancel enabling advanced spiral mode"));
 
     MessageDialog dialog(wxGetApp().plater(), msg_text, "",
         wxICON_WARNING | (!is_object_config ? wxYES | wxNO : wxOK));

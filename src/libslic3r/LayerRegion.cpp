@@ -1068,10 +1068,19 @@ void LayerRegion::simplify_entity_collection(ExtrusionEntityCollection* entity_c
     }
 }
 
+// Orca: true while the layer is being laid down as one continuous rising path - classic spiral vase, or
+// advanced spiral in continuous Z. Both are post-processed by SpiralVase, which only parses G1, so arc
+// fitting has to stay off. Advanced spiral in planar Z emits ordinary layers and keeps it.
+static bool spiralling(const PrintConfig &print_config)
+{
+    return print_config.spiral_mode ||
+           (print_config.spiral_mode_advanced && print_config.spiral_advanced_z_mode == samContinuous);
+}
+
 void LayerRegion::simplify_path(ExtrusionPath* path)
 {
     const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
+    const bool spiral_mode = spiralling(print_config);
     const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
@@ -1089,7 +1098,7 @@ void LayerRegion::simplify_path(ExtrusionPath* path)
 void LayerRegion::simplify_multi_path(ExtrusionMultiPath* multipath)
 {
     const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
+    const bool spiral_mode = spiralling(print_config);
     const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
@@ -1109,7 +1118,7 @@ void LayerRegion::simplify_multi_path(ExtrusionMultiPath* multipath)
 void LayerRegion::simplify_loop(ExtrusionLoop* loop)
 {
     const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
+    const bool spiral_mode = spiralling(print_config);
     const bool enable_arc_fitting = print_config.enable_arc_fitting;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 

@@ -2954,8 +2954,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     //m_volumetric_speed = DoExport::autospeed_volumetric_limit(print);
     print.throw_if_canceled();
 
-    if (print.config().spiral_mode.value)
+    if (print.config().spiral_mode.value) {
         m_spiral_vase = make_unique<SpiralVase>(print.config());
+    } else if (print.config().spiral_mode_advanced.value && print.config().spiral_advanced_z_mode == samContinuous) {
+        // Orca: the advanced spiral tour is a single continuous path per layer, which is exactly what the
+        // spiral vase filter needs - it ramps Z with distance travelled and drops travels and retractions.
+        // Planar mode wants none of that, so it does not construct the filter at all.
+        m_spiral_vase = make_unique<SpiralVase>(print.config());
+        m_spiral_vase->set_smooth_spiral(false);
+    }
 
     if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
     		m_pressure_equalizer = make_unique<PressureEqualizer>(print.config());
@@ -5489,8 +5496,12 @@ LayerResult GCode::process_layer(
     if (m_spiral_vase && layers.size() == 1 && support_layer == nullptr) {
         bool enable = (layer.id() > 0 || !print.has_brim()) && (layer.id() >= (size_t)print.config().skirt_height.value && ! print.has_infinite_skirt());
         if (enable) {
+            // Orca: advanced spiral has no bottom shell to hold back for - every layer is already a
+            // single tour covering the whole cross section. The other two tests still apply: they are
+            // what confirms this layer really did come out as one continuous path.
+            const bool advanced = print.config().spiral_mode_advanced.value;
             for (const LayerRegion *layer_region : layer.regions())
-                if (size_t(layer_region->region().config().bottom_shell_layers.value) > layer.id() ||
+                if ((! advanced && size_t(layer_region->region().config().bottom_shell_layers.value) > layer.id()) ||
                     layer_region->perimeters.items_count() > 1u ||
                     layer_region->fills.items_count() > 0) {
                     enable = false;
@@ -8133,7 +8144,9 @@ std::string GCode::_extrude(const ExtrusionPath &path, std::string description, 
             }
             // BBS: use G1 if not enable arc fitting or has no arc fitting result or in spiral_mode mode or we are doing sloped extrusion
             // Attention: G2 and G3 is not supported in spiral_mode mode
-            if (!m_config.enable_arc_fitting || path.polyline.fitting_result.empty() || m_config.spiral_mode || sloped != nullptr || path.z_contoured) {
+            // Orca: m_spiral_vase also covers advanced spiral in continuous Z, whose post-processor only parses G1.
+            if (!m_config.enable_arc_fitting || path.polyline.fitting_result.empty() || m_config.spiral_mode ||
+                m_spiral_vase != nullptr || sloped != nullptr || path.z_contoured) {
                 double path_length = 0.;
                 double total_length = sloped == nullptr ? 0. : path.polyline.length() * SCALING_FACTOR;
                 double saved_z      = m_writer.get_position().z();
